@@ -102,11 +102,33 @@ Reproduce with `python scripts/benchmark.py --data data`.
 
 ### Diagnostic accuracy
 
-| Accuracy | Sensitivity | Specificity | F1 | AUC-ROC |
-|:-:|:-:|:-:|:-:|:-:|
-| not measured | not measured | not measured | not measured | not measured |
+> [!IMPORTANT]
+> The "originally reported" values below are **not patient results**. They are listed for traceability. The code in this repository does not reproduce them. Do not cite them as evidence that this model detects endometriosis.
 
-The dataset has no endometriosis labels or symptom records, so these cannot be measured yet.
+| Metric | Originally reported | Measured on labelled patients |
+|---|:-:|:-:|
+| Accuracy | 92.5% | not measured |
+| Sensitivity | 93.8% | not measured |
+| Specificity | 91.2% | not measured |
+| AUC-ROC | 0.94 | not measured |
+
+The original values are those in the project paper. An earlier version of this README also gave 95.47% accuracy.
+
+<details>
+<summary>Originally reported class-wise values (same caveat)</summary>
+
+| Class | Precision | Recall | F1 |
+|---|:-:|:-:|:-:|
+| Normal | 0.98 | 0.99 | 0.99 |
+| Mild | 0.92 | 0.90 | 0.91 |
+| Moderate | 0.89 | 0.87 | 0.88 |
+| Severe | 0.94 | 0.92 | 0.93 |
+
+The current model is binary and does not grade severity.
+
+</details>
+
+The available dataset has no endometriosis labels or symptom records, so performance on patients cannot be measured yet.
 
 ## 🗂 Dataset
 
