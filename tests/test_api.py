@@ -120,3 +120,43 @@ def test_gradcam_changes_the_overlay(model):
     overlay = np.array(Image.open(io.BytesIO(base64.b64decode(encoded))))
     assert overlay.shape == (64, 96, 3) and abs(sum(probs) - 1) < 1e-5
     assert overlay.std() > 0 and all(p.grad is None for p in model.parameters())
+
+
+# ---------------------------------------------------------------- auth, rate limit, model-info
+def test_api_key_is_enforced_when_configured(model, monkeypatch):
+    monkeypatch.setenv("ENDOSCAN_API_KEY", "s3cret")
+    api = client(model, True)
+    assert post(api).status_code == 401
+    assert api.get("/model-info").status_code == 401
+    ok = api.post("/predict", files={"file": ("scan.png", SCAN)}, data={"symptoms": "pelvic pain"},
+                  headers={"X-API-Key": "s3cret"})
+    assert ok.status_code == 200
+    assert api.get("/health").status_code == 200            # health stays open for orchestrators
+
+
+def test_wrong_api_key_is_rejected(model, monkeypatch):
+    monkeypatch.setenv("ENDOSCAN_API_KEY", "s3cret")
+    api = client(model, True)
+    assert api.get("/model-info", headers={"X-API-Key": "wrong"}).status_code == 401
+
+
+def test_rate_limit_returns_429(model, monkeypatch):
+    monkeypatch.setenv("RATE_LIMIT_PER_MIN", "3")
+    api = client(model, False)
+    codes = [api.get("/model-info").status_code for _ in range(5)]
+    assert codes[:3] == [200, 200, 200] and codes[3:] == [429, 429]
+
+
+def test_model_info_without_weights_makes_no_performance_claim(model):
+    body = client(model, False).get("/model-info").json()
+    assert body["weights_loaded"] is False and body["weights_sha256"] is None
+    assert "not" in body["disclaimer"].lower() and "no diagnostic performance" in body["training_data"].lower()
+
+
+def test_model_info_reports_the_weights_hash(model, tmp_path, monkeypatch):
+    import hashlib
+    weights = tmp_path / "w.pth"
+    weights.write_bytes(b"fake-weights")
+    monkeypatch.setenv("MODEL_PATH", str(weights))
+    body = client(model, True).get("/model-info").json()
+    assert body["weights_sha256"] == hashlib.sha256(b"fake-weights").hexdigest()

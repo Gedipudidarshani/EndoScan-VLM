@@ -130,6 +130,12 @@ The current model is binary and does not grade severity.
 
 The available dataset has no endometriosis labels or symptom records, so performance on patients cannot be measured yet.
 
+**How results will be produced (and how they cannot be inflated).** Once labelled patients exist,
+`python scripts/evaluate.py --predictions preds.csv --out results/metrics.json --plot` scores the **test patients only**,
+aggregates slices to patients, reports patient-bootstrap 95% CIs, calibration (ECE, reliability bins) and a threshold
+table, flags cohorts under 20 patients per class as `underpowered`, and **refuses to run if any patient appears in more
+than one split**. See [`MODEL_CARD.md`](MODEL_CARD.md) and [`docs/DATA.md`](docs/DATA.md).
+
 ## 🗂 Dataset
 
 [PelvMRI](https://www.kaggle.com/datasets/medaidatahub/pelvmri-pelvic-mri-dataset). Check its licence before use. No patient data is committed to this repository.
@@ -167,6 +173,9 @@ Patients are split 60/20/20. The checkpoint is chosen by validation AUC and test
 |---|---|
 | `GET /health` | `status`, `device`, `weights_loaded`, `model_path` |
 | `POST /predict` | `file` (scan) and `symptoms` (text) |
+| `GET /model-info` | model description, `weights_loaded`, SHA-256 of the mounted weights, training-data statement, disclaimer |
+
+Set `ENDOSCAN_API_KEY` to require an `X-API-Key` header on `/predict` and `/model-info` (401 otherwise); `RATE_LIMIT_PER_MIN` (default 30) returns 429 when exceeded. `/health` stays open.
 
 ```bash
 curl http://localhost:8000/health
@@ -193,7 +202,9 @@ Configuration is listed in `.env.example`. Put a trained checkpoint at `models/e
 ```
 backend/    FastAPI service, model, Grad-CAM
 frontend/   Streamlit UI
-scripts/    dataset preparation, training, inference, benchmark
+scripts/    dataset preparation, training, inference, benchmark, evaluation (evaluate.py, evaluation.py)
+docs/       DATA.md (data requirements, why PelvMRI cannot support diagnostic claims)
+results/    committed metrics (empty until labelled patients exist)
 tests/      API and pipeline tests
 docker/     backend and frontend images
 assets/     diagrams and figures
