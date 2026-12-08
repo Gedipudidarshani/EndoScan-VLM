@@ -160,3 +160,46 @@ def test_model_info_reports_the_weights_hash(model, tmp_path, monkeypatch):
     monkeypatch.setenv("MODEL_PATH", str(weights))
     body = client(model, True).get("/model-info").json()
     assert body["weights_sha256"] == hashlib.sha256(b"fake-weights").hexdigest()
+
+
+# ---------------------------------------------------------------- fusion ablation
+def test_concat_ablation_has_the_same_interface_but_no_attention():
+    concat = MultimodalFusion(fusion="concat").eval()
+    assert not hasattr(concat, "token_attention")
+    out = concat(torch.randn(2, 49, 384), torch.randn(2, 6, 384), torch.ones(2, 6, dtype=torch.long))
+    assert out.shape == (2, 2)
+
+
+@pytest.mark.parametrize("fusion", ["cross_attn", "concat"])
+def test_padding_tokens_never_change_the_output(fusion):
+    torch.manual_seed(1)
+    layer = MultimodalFusion(fusion=fusion).eval()
+    image, text = torch.randn(1, 49, 384), torch.randn(1, 6, 384)
+    mask = torch.tensor([[1, 1, 1, 0, 0, 0]])
+    noisy = text.clone()
+    noisy[:, 3:] = 50
+    assert torch.allclose(layer(image, text, mask), layer(image, noisy, mask), atol=1e-5)
+
+
+def test_unknown_fusion_is_rejected():
+    with pytest.raises(ValueError, match="fusion must be one of"):
+        MultimodalFusion(fusion="average")
+
+
+def test_checkpoint_from_the_other_fusion_is_rejected(tmp_path):
+    path = tmp_path / "concat.pth"
+    torch.save(EndoScanVLM(text_config=TINY, fusion="concat").state_dict(), path)
+    with pytest.raises(RuntimeError):
+        load_vlm_model(str(path), text_config=TINY)                       # default cross_attn
+    model, loaded = load_vlm_model(str(path), text_config=TINY, fusion="concat")
+    assert loaded is True
+
+
+def test_both_fusions_train_a_step_and_reach_both_encoders():
+    for fusion in ("cross_attn", "concat"):
+        m = EndoScanVLM(text_config=TINY, fusion=fusion)
+        ids = torch.ones(2, 8, dtype=torch.long)
+        logits, *_ = m(torch.randn(2, 3, 224, 224), ids, ids)
+        logits.sum().backward()
+        assert any(p.grad is not None and p.grad.abs().sum() > 0 for p in m.vision_encoder.parameters()), fusion
+        assert any(p.grad is not None and p.grad.abs().sum() > 0 for p in m.text_encoder.parameters()), fusion

@@ -24,7 +24,7 @@
 ## ✨ Features
 
 - **DICOM pipeline:** converts pelvic MRI series to normalised PNG and builds a label template
-- **Multimodal model:** ResNet-34 image patches and DistilBERT text tokens joined by two-way cross-attention
+- **Multimodal model:** ResNet-34 image patches and DistilBERT text tokens joined by two-way cross-attention (`--fusion concat` trains the pooled ablation baseline, so the benefit of attention can be tested rather than assumed)
 - **Leakage-safe training:** patient-level train/validation/test split with class weighting
 - **FastAPI service:** health check, input screening, upload limits and Grad-CAM
 - **Streamlit UI:** scan preview, symptom entry, heatmap and downloadable JSON report

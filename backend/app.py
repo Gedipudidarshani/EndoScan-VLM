@@ -78,7 +78,8 @@ def create_app(model=None, tokenizer=None, weights_loaded=False) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app):
         if state["model"] is None:
-            state["model"], state["weights_loaded"] = load_vlm_model(model_path, device)
+            fusion = os.getenv("FUSION", "cross_attn")
+            state["model"], state["weights_loaded"] = load_vlm_model(model_path, device, fusion=fusion)
             state["tokenizer"] = AutoTokenizer.from_pretrained(TEXT_MODEL)
         yield
 
