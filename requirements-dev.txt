@@ -1,0 +1,8 @@
+-r backend/requirements.txt
+-r frontend/requirements.txt
+pandas
+scikit-learn
+pytest
+httpx
+ruff
+matplotlib
