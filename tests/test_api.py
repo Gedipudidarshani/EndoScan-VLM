@@ -9,7 +9,8 @@ from PIL import Image
 from transformers import DistilBertConfig
 
 from backend.app import create_app
-from backend.model import EndoScanVLM, load_vlm_model
+from backend.explainability import generate_gradcam
+from backend.model import EndoScanVLM, MultimodalFusion, load_vlm_model
 
 TINY = DistilBertConfig(vocab_size=100, dim=32, n_layers=1, n_heads=4, hidden_dim=64)
 
@@ -80,9 +81,42 @@ def test_upload_limit(model, monkeypatch):
     assert post(client(model, True)).status_code == 413
 
 
-def test_notebook_checkpoint_keys_load(model, tmp_path):
-    state = {k.replace("fusion.classifier.", "fusion.fusion_layers."): v for k, v in model.state_dict().items()}
-    torch.save(state, tmp_path / "old.pth")
-    loaded, ok = load_vlm_model(tmp_path / "old.pth", text_config=TINY)
+def test_checkpoint_round_trip_full_size(tmp_path):
+    saved = EndoScanVLM(text_config=DistilBertConfig())
+    torch.save(saved.state_dict(), tmp_path / "full.pth")
+    loaded, ok = load_vlm_model(tmp_path / "full.pth", text_config=DistilBertConfig())
     assert ok
-    assert torch.equal(loaded.fusion.classifier[0].weight, model.fusion.classifier[0].weight)
+    assert torch.equal(loaded.fusion.classifier[0].weight, saved.fusion.classifier[0].weight)
+
+
+def test_pooled_fusion_checkpoint_is_rejected(model, tmp_path):
+    state = {k.replace("token_attention", "cross_attention"): v for k, v in model.state_dict().items()}
+    torch.save(state, tmp_path / "old.pth")
+    with pytest.raises(RuntimeError):
+        load_vlm_model(tmp_path / "old.pth", text_config=TINY)
+
+
+def test_attention_is_over_token_sequences():
+    torch.manual_seed(0)
+    fusion = MultimodalFusion().eval()
+    image, text = torch.randn(1, 49, 384), torch.randn(1, 6, 384)
+    mask = torch.tensor([[1, 1, 1, 1, 0, 0]])
+    _, weights = fusion.token_attention(image, text, text, key_padding_mask=mask == 0)
+    assert weights.shape == (1, 49, 6)
+    assert weights[..., 4:].abs().max() == 0  # padding gets no attention
+    assert weights[..., :4].std() > 0  # not a constant 1 as with a single key
+    padded_changed = text.clone()
+    padded_changed[:, 4:] = 100
+    base = fusion(image, text, mask)
+    assert torch.allclose(base, fusion(image, padded_changed, mask), atol=1e-5)
+    assert not torch.allclose(base, fusion(torch.randn_like(image), text, mask))
+
+
+def test_gradcam_changes_the_overlay(model):
+    torch.manual_seed(0)
+    image = Image.new("RGB", (96, 64), (90, 90, 90))
+    ids = torch.ones(1, 8, dtype=torch.long)
+    probs, encoded = generate_gradcam(model, torch.randn(1, 3, 224, 224), ids, ids, image)
+    overlay = np.array(Image.open(io.BytesIO(base64.b64decode(encoded))))
+    assert overlay.shape == (64, 96, 3) and abs(sum(probs) - 1) < 1e-5
+    assert overlay.std() > 0 and all(p.grad is None for p in model.parameters())
