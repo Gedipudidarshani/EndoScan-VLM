@@ -76,6 +76,15 @@ ViT, BioClinicalBERT and the hospital integration interface in this diagram are 
 
 </details>
 
+## 🖼️ Screenshots
+
+Captured from the running app with **no trained checkpoint** and a synthetic gradient image as input, which is the honest state of this repository. The API refuses to guess.
+
+| Streamlit UI | API docs |
+|---|---|
+| ![UI with no checkpoint](docs/img/ui-no-checkpoint.png) | ![API docs](docs/img/api-docs.png) |
+| Scan and symptoms accepted; **"No trained checkpoint is mounted, so no prediction is made."** | `/health`, `/model-info` (weights hash, training-data statement) and `/predict` |
+
 ## 📊 Results
 
 These are **engineering results**. They show the pipeline works, not that it can detect disease.
