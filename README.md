@@ -24,7 +24,7 @@
 ## ✨ Features
 
 - **DICOM pipeline:** converts pelvic MRI series to normalised PNG and builds a label template
-- **Multimodal model:** ResNet-34 and DistilBERT joined by cross-attention
+- **Multimodal model:** ResNet-34 image patches and DistilBERT text tokens joined by two-way cross-attention
 - **Leakage-safe training:** patient-level train/validation/test split with class weighting
 - **FastAPI service:** health check, input screening, upload limits and Grad-CAM
 - **Streamlit UI:** scan preview, symptom entry, heatmap and downloadable JSON report
@@ -96,7 +96,7 @@ These are **engineering results**. They show the pipeline works, not that it can
 | Measure | Value |
 |---|---|
 | Parameters | 89.1 million |
-| Inference with Grad-CAM, median of 20 slices | 0.2 to 0.8 s over two runs (laptop CPU, 10 threads) |
+| Inference with Grad-CAM, median of 20 slices | under 1 s (laptop CPU, 10 threads; varies with load) |
 
 Reproduce with `python scripts/benchmark.py --data data`.
 
