@@ -1,11 +1,16 @@
 """FastAPI inference service: uvicorn backend.app:app"""
+import hashlib
+import hmac
 import io
 import logging
 import os
+import threading
+import time
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 
 import torch
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image
 from transformers import AutoTokenizer
@@ -21,12 +26,54 @@ logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO").upper(),
 logger = logging.getLogger("endoscan.api")
 
 
+def _sha256(path: str):
+    try:
+        digest = hashlib.sha256()
+        with open(path, "rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except OSError:
+        return None
+
+
+class RateLimiter:
+    """Sliding-window limiter per client address (in-memory, per process)."""
+
+    def __init__(self, per_minute: int):
+        self.per_minute, self.hits, self.lock = per_minute, defaultdict(deque), threading.Lock()
+
+    def check(self, client: str) -> bool:
+        if self.per_minute <= 0:
+            return True
+        now = time.monotonic()
+        with self.lock:
+            window = self.hits[client]
+            while window and now - window[0] > 60:
+                window.popleft()
+            if len(window) >= self.per_minute:
+                return False
+            window.append(now)
+            return True
+
+
 def create_app(model=None, tokenizer=None, weights_loaded=False) -> FastAPI:
     """Pass a model and tokenizer to skip loading (used by tests)."""
     model_path = os.getenv("MODEL_PATH", "models/endoscan_best_model.pth")
     max_bytes = int(float(os.getenv("MAX_UPLOAD_MB", "10")) * 1024 * 1024)
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    state = {"model": model, "tokenizer": tokenizer, "weights_loaded": weights_loaded}
+    state = {"model": model, "tokenizer": tokenizer, "weights_loaded": weights_loaded, "weights_sha256": None}
+    api_key = os.getenv("ENDOSCAN_API_KEY", "")           # empty = auth disabled (local development)
+    limiter = RateLimiter(int(os.getenv("RATE_LIMIT_PER_MIN", "30")))
+
+    def guard(request: Request):
+        """Optional API-key check, then a per-client rate limit. Applied to every non-health endpoint."""
+        if api_key:
+            supplied = request.headers.get("x-api-key", "")
+            if not hmac.compare_digest(supplied.encode(), api_key.encode()):
+                raise HTTPException(401, "Missing or invalid API key.")
+        if not limiter.check(request.client.host if request.client else "unknown"):
+            raise HTTPException(429, "Rate limit exceeded. Try again shortly.")
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -44,7 +91,20 @@ def create_app(model=None, tokenizer=None, weights_loaded=False) -> FastAPI:
         return {"status": "ok", "device": device, "weights_loaded": state["weights_loaded"],
                 "model_path": model_path}
 
-    @app.post("/predict")
+    @app.get("/model-info", dependencies=[Depends(guard)])
+    def model_info():
+        if state["weights_loaded"] and state["weights_sha256"] is None:
+            state["weights_sha256"] = _sha256(model_path)
+        return {
+            "model": "EndoScanVLM (ResNet-34 patch tokens x DistilBERT tokens, two-way cross-attention)",
+            "weights_loaded": state["weights_loaded"],
+            "weights_sha256": state["weights_sha256"] if state["weights_loaded"] else None,
+            "training_data": "None documented. No labelled endometriosis dataset exists for this project; "
+                             "no diagnostic performance has been measured (see MODEL_CARD.md).",
+            "disclaimer": DISCLAIMER,
+        }
+
+    @app.post("/predict", dependencies=[Depends(guard)])
     def predict(file: UploadFile = File(...), symptoms: str = Form(...)):
         if not symptoms.strip():
             raise HTTPException(400, "Symptoms must not be empty.")
