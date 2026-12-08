@@ -78,6 +78,8 @@ def main():
     parser.add_argument("--fine-tune", action="store_true", help="also update the pretrained encoders")
     parser.add_argument("--min-patients-per-class", type=int, default=20)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--fusion", choices=["cross_attn", "concat"], default="cross_attn",
+                        help="concat = pooled ablation baseline; train both to test whether cross-attention helps")
     args = parser.parse_args()
     seed_all(args.seed)
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -90,7 +92,7 @@ def main():
     train_set, val_set, test_set = (RealEndoScanDataset(t, args.csv.parent, tokenizer, args.num_slices)
                                     for t in (train, val, test))
 
-    model = EndoScanVLM(pretrained=True).to(device)
+    model = EndoScanVLM(pretrained=True, fusion=args.fusion).to(device)
     encoders = [model.vision_encoder.backbone, model.text_encoder.bert]
     for encoder in encoders:
         encoder.requires_grad_(args.fine_tune)

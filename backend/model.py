@@ -54,15 +54,27 @@ class TextEncoder(nn.Module):
 class MultimodalFusion(nn.Module):
     """Cross-attention in both directions between image patch tokens and text tokens."""
 
-    def __init__(self, feature_dim=FEATURE_DIM, num_classes=NUM_CLASSES):
+    FUSIONS = ("cross_attn", "concat")
+
+    def __init__(self, feature_dim=FEATURE_DIM, num_classes=NUM_CLASSES, fusion="cross_attn"):
         super().__init__()
-        self.token_attention = nn.MultiheadAttention(feature_dim, num_heads=8, dropout=0.1, batch_first=True)
+        if fusion not in self.FUSIONS:
+            raise ValueError(f"fusion must be one of {self.FUSIONS}, got {fusion!r}")
+        self.fusion = fusion
+        # "concat" is the ablation baseline: masked-mean-pool each modality and concatenate. It exists so a
+        # claim that cross-attention helps can be tested against it on the same data.
+        if fusion == "cross_attn":
+            self.token_attention = nn.MultiheadAttention(feature_dim, num_heads=8, dropout=0.1, batch_first=True)
         self.classifier = nn.Sequential(
             nn.Linear(feature_dim * 2, feature_dim), nn.ReLU(), nn.BatchNorm1d(feature_dim), nn.Dropout(0.3),
             nn.Linear(feature_dim, feature_dim // 2), nn.ReLU(), nn.Dropout(0.2),
             nn.Linear(feature_dim // 2, num_classes))
 
     def forward(self, image_tokens, text_tokens, attention_mask):
+        if self.fusion == "concat":
+            mask = attention_mask.unsqueeze(-1).to(text_tokens.dtype)
+            text_vector = (text_tokens * mask).sum(1) / mask.sum(1).clamp(min=1)
+            return self.classifier(torch.cat([image_tokens.mean(1), text_vector], dim=1))
         padding = attention_mask == 0
         image_attended, _ = self.token_attention(image_tokens, text_tokens, text_tokens,
                                                  key_padding_mask=padding, need_weights=False)
@@ -74,11 +86,12 @@ class MultimodalFusion(nn.Module):
 
 
 class EndoScanVLM(nn.Module):
-    def __init__(self, feature_dim=FEATURE_DIM, num_classes=NUM_CLASSES, pretrained=False, text_config=None):
+    def __init__(self, feature_dim=FEATURE_DIM, num_classes=NUM_CLASSES, pretrained=False, text_config=None,
+                 fusion="cross_attn"):
         super().__init__()
         self.vision_encoder = VisionEncoder(feature_dim=feature_dim, pretrained=pretrained)
         self.text_encoder = TextEncoder(feature_dim=feature_dim, pretrained=pretrained, config=text_config)
-        self.fusion = MultimodalFusion(feature_dim, num_classes)
+        self.fusion = MultimodalFusion(feature_dim, num_classes, fusion=fusion)
 
     def forward(self, images, input_ids, attention_mask):
         image_tokens, feature_maps = self.vision_encoder(images)
