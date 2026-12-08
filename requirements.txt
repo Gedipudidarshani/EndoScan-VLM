@@ -1,0 +1,13 @@
+torch>=2.4
+torchvision
+timm>=1.0
+transformers>=4.45,<6
+pydicom>=3.0
+pylibjpeg
+pylibjpeg-libjpeg
+numpy
+pandas
+scikit-learn
+pillow
+streamlit
+pytest
